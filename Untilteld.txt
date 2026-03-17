@@ -1,0 +1,342 @@
+local player = game.Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+if playerGui:FindFirstChild("MobTPGui") then
+    playerGui.MobTPGui:Destroy()
+end
+
+local mobsFolder = workspace:WaitForChild("Mobs")
+local areasFolder = workspace:WaitForChild("Areas")
+local rs = game:GetService("ReplicatedStorage")
+
+local rollRemote = rs:WaitForChild("Remotes"):WaitForChild("RollWeapons")
+local skillRemote = rs:WaitForChild("Remotes"):WaitForChild("ConvertMana")
+local equipRemote = rs:WaitForChild("Remotes"):WaitForChild("EquipBest")
+local upgradeRemote = rs:WaitForChild("Remotes"):WaitForChild("BuyUpgrade")
+
+-- GUI Setup
+local gui = Instance.new("ScreenGui")
+gui.Name = "MobTPGui"
+gui.ResetOnSpawn = false
+gui.Parent = playerGui
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 360, 0, 520)
+frame.Position = UDim2.new(0.3, 0, 0.2, 0)
+frame.BackgroundColor3 = Color3.fromRGB(28,28,28)
+frame.BorderSizePixel = 0
+frame.Parent = gui
+frame.ClipsDescendants = true
+
+local scroll = Instance.new("ScrollingFrame")
+scroll.Size = UDim2.new(1,0,1,0)
+scroll.CanvasSize = UDim2.new(0,0,0,0)
+scroll.ScrollBarThickness = 6
+scroll.BackgroundTransparency = 1
+scroll.Parent = frame
+
+local layout = Instance.new("UIListLayout", scroll)
+layout.Padding = UDim.new(0,8)
+
+local padding = Instance.new("UIPadding", scroll)
+padding.PaddingTop = UDim.new(0,12)
+padding.PaddingLeft = UDim.new(0,12)
+padding.PaddingRight = UDim.new(0,12)
+
+-- Helper Functions
+local function makeButton(parent, text)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1,0,0,32)
+    b.BackgroundColor3 = Color3.fromRGB(55,55,55)
+    b.BorderSizePixel = 0
+    b.TextColor3 = Color3.new(1,1,1)
+    b.Font = Enum.Font.SourceSansBold
+    b.Text = text
+    b.Parent = parent
+    b.TextScaled = true
+    b.TextWrapped = true
+    b.ClipsDescendants = true
+    return b
+end
+
+local function makeBox(parent, placeholder, default)
+    local box = Instance.new("TextBox")
+    box.Size = UDim2.new(1,0,0,28)
+    box.BackgroundColor3 = Color3.fromRGB(45,45,45)
+    box.BorderSizePixel = 0
+    box.TextColor3 = Color3.new(1,1,1)
+    box.Font = Enum.Font.SourceSans
+    box.PlaceholderText = placeholder
+    box.Text = default
+    box.TextScaled = true
+    box.TextWrapped = true
+    box.Parent = parent
+    return box
+end
+
+local function createCategory(name, color)
+    color = color or Color3.fromRGB(70,70,70)
+    local container = Instance.new("Frame")
+    container.Size = UDim2.new(1,0,0,40)
+    container.BackgroundTransparency = 1
+    container.Parent = scroll
+
+    local header = Instance.new("TextLabel")
+    header.Size = UDim2.new(1,0,0,32)
+    header.BackgroundColor3 = color
+    header.BorderSizePixel = 0
+    header.TextColor3 = Color3.new(1,1,1)
+    header.Font = Enum.Font.SourceSansBold
+    header.TextScaled = true
+    header.Text = "▼ "..name
+    header.TextWrapped = true
+    header.Parent = container
+
+    local content = Instance.new("Frame")
+    content.BackgroundColor3 = Color3.fromRGB(35,35,35)
+    content.Size = UDim2.new(1,0,0,0)
+    content.ClipsDescendants = true
+    content.Parent = container
+
+    local contentLayout = Instance.new("UIListLayout", content)
+    contentLayout.Padding = UDim.new(0,6)
+
+    local open = true
+    local function updateContentSize()
+        content.Size = UDim2.new(1,0,0,contentLayout.AbsoluteContentSize.Y)
+        container.Size = UDim2.new(1,0,0, header.AbsoluteSize.Y + (open and contentLayout.AbsoluteContentSize.Y or 0))
+    end
+
+    contentLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(updateContentSize)
+    header:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateContentSize)
+    updateContentSize()
+
+    header.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            open = not open
+            header.Text = (open and "▼ " or "► ")..name
+            content.Visible = open
+            updateContentSize()
+        end
+    end)
+
+    return content
+end
+
+-- Auto resize scroll canvas
+task.spawn(function()
+    while true do
+        scroll.CanvasSize = UDim2.new(0,0,0,layout.AbsoluteContentSize.Y + 12)
+        task.wait(0.2)
+    end
+end)
+
+-- DRAGGING
+local dragging, dragStart, startPos
+frame.InputBegan:Connect(function(input)
+    if input.UserInputType==Enum.UserInputType.MouseButton1 then
+        dragging=true
+        dragStart=input.Position
+        startPos=frame.Position
+        input.Changed:Connect(function()
+            if input.UserInputState==Enum.UserInputState.End then dragging=false end
+        end)
+    end
+end)
+game:GetService("UserInputService").InputChanged:Connect(function(input)
+    if dragging and input.UserInputType==Enum.UserInputType.MouseMovement then
+        local delta=input.Position-dragStart
+        frame.Position=UDim2.new(startPos.X.Scale,startPos.X.Offset+delta.X,startPos.Y.Scale,startPos.Y.Offset+delta.Y)
+    end
+end)
+
+-- ==========================
+-- CATEGORY: TP Kill Mobs
+-- ==========================
+do
+    local tpCat = createCategory("TP Kill Mobs", Color3.fromRGB(90,40,40))
+    local tpButton = makeButton(tpCat,"TP: OFF")
+    local tpEnabled = false
+
+    tpButton.MouseButton1Click:Connect(function()
+        tpEnabled = not tpEnabled
+        tpButton.Text = "TP: "..(tpEnabled and "ON" or "OFF")
+    end)
+
+    task.spawn(function()
+        while true do
+            if tpEnabled then
+                local hrp = (player.Character or player.CharacterAdded:Wait()):WaitForChild("HumanoidRootPart")
+                for _, mob in pairs(mobsFolder:GetChildren()) do
+                    if mob:IsA("Model") and mob:FindFirstChild("HumanoidRootPart") then
+                        hrp.CFrame = mob.HumanoidRootPart.CFrame + Vector3.new(0,3,0)
+                        task.wait(0.2)
+                    end
+                end
+            end
+            task.wait(1)
+        end
+    end)
+end
+
+-- ==========================
+-- CATEGORY: Auto Roll
+-- ==========================
+do
+    local rollCat = createCategory("Auto Roll", Color3.fromRGB(40,90,40))
+    local rollButton = makeButton(rollCat,"Roll: OFF")
+    local rollEnabled = false
+
+    rollButton.MouseButton1Click:Connect(function()
+        rollEnabled = not rollEnabled
+        rollButton.Text = "Roll: "..(rollEnabled and "ON" or "OFF")
+    end)
+
+    task.spawn(function()
+        while true do
+            if rollEnabled then
+                rollRemote:InvokeServer(false)
+            end
+            task.wait(0.5)
+        end
+    end)
+end
+
+-- ==========================
+-- CATEGORY: Auto Skill Points
+-- ==========================
+do
+    local skillCat = createCategory("Auto Skill Points", Color3.fromRGB(40,40,90))
+    local skillButton = makeButton(skillCat,"Skill: OFF")
+    local skillEnabled = false
+
+    skillButton.MouseButton1Click:Connect(function()
+        skillEnabled = not skillEnabled
+        skillButton.Text = "Skill: "..(skillEnabled and "ON" or "OFF")
+    end)
+
+    task.spawn(function()
+        while true do
+            if skillEnabled then
+                skillRemote:InvokeServer(1)
+            end
+            task.wait(0.5)
+        end
+    end)
+end
+
+-- ==========================
+-- CATEGORY: Auto Equip Best
+-- ==========================
+do
+    local equipCat = createCategory("Auto Equip Best", Color3.fromRGB(90,90,40))
+    local equipButton = makeButton(equipCat,"Equip: OFF")
+    local delayBox = makeBox(equipCat,"Equip Delay","1")
+    local equipEnabled = false
+    local equipDelay = 1
+
+    equipButton.MouseButton1Click:Connect(function()
+        equipEnabled = not equipEnabled
+        equipButton.Text = "Equip: "..(equipEnabled and "ON" or "OFF")
+    end)
+
+    delayBox.FocusLost:Connect(function()
+        local n = tonumber(delayBox.Text)
+        if n and n>0 then equipDelay = n else delayBox.Text = equipDelay end
+    end)
+
+    task.spawn(function()
+        while true do
+            if equipEnabled then
+                equipRemote:FireServer()
+            end
+            task.wait(equipDelay)
+        end
+    end)
+end
+
+-- ==========================
+-- CATEGORY: Player Speed
+-- ==========================
+do
+    local speedCat = createCategory("Player Speed", Color3.fromRGB(40,90,90))
+    local speedBox = makeBox(speedCat,"WalkSpeed","16")
+    local speedButton = makeButton(speedCat,"Apply Speed")
+    local walkSpeed = 16
+
+    speedBox.FocusLost:Connect(function()
+        local n = tonumber(speedBox.Text)
+        if n and n>0 then walkSpeed = n else speedBox.Text = walkSpeed end
+    end)
+
+    speedButton.MouseButton1Click:Connect(function()
+        local hum = (player.Character or player.CharacterAdded:Wait()):FindFirstChildOfClass("Humanoid")
+        if hum then hum.WalkSpeed = walkSpeed end
+    end)
+
+    task.spawn(function()
+        while true do
+            local char = player.Character
+            if char then
+                local hum = char:FindFirstChildOfClass("Humanoid")
+                if hum and hum.WalkSpeed ~= walkSpeed then
+                    hum.WalkSpeed = walkSpeed
+                end
+            end
+            task.wait(1)
+        end
+    end)
+end
+
+-- ==========================
+-- CATEGORY: TP Areas
+-- ==========================
+do
+    local areaCat = createCategory("TP Areas", Color3.fromRGB(90,40,90))
+    for _, area in pairs(areasFolder:GetChildren()) do
+        if area:IsA("Folder") then
+            local spawn = area:FindFirstChild("SafeAreaSpawn")
+            if spawn and spawn:IsA("BasePart") then
+                local btn = makeButton(areaCat, area.Name)
+                btn.MouseButton1Click:Connect(function()
+                    local hrp = (player.Character or player.CharacterAdded:Wait()):WaitForChild("HumanoidRootPart")
+                    hrp.CFrame = spawn.CFrame + Vector3.new(0,3,0)
+                end)
+            end
+        end
+    end
+end
+
+-- ==========================
+-- CATEGORY: Upgrades
+-- ==========================
+do
+    local upCat = createCategory("Upgrades", Color3.fromRGB(90,70,40))
+    local upgrades = {
+        "Enemy Limit","Enemy Spawn Rate","Kill Multiplier","Mana Multiplier",
+        "Weapons Equipped","Spin Speed","Damage Multiplier","Boss Spawn Chance",
+        "RNG Luck","Skill Point Multiplier"
+    }
+    local upgradeStates = {}
+
+    for _, name in ipairs(upgrades) do
+        upgradeStates[name] = false
+        local btn = makeButton(upCat,name..": OFF")
+        btn.MouseButton1Click:Connect(function()
+            upgradeStates[name] = not upgradeStates[name]
+            btn.Text = name..": "..(upgradeStates[name] and "ON" or "OFF")
+        end)
+    end
+
+    task.spawn(function()
+        while true do
+            for name,enabled in pairs(upgradeStates) do
+                if enabled then
+                    upgradeRemote:InvokeServer(name)
+                    task.wait(0.2)
+                end
+            end
+            task.wait(0.5)
+        end
+    end)
+end
